@@ -479,7 +479,7 @@ const mem={};
 function load(k,fb){ try{const v=localStorage.getItem(k); return v!==null?JSON.parse(v):(k in mem?mem[k]:fb);}catch(e){return (k in mem)?mem[k]:fb;} }
 function save(k,v){ mem[k]=v; try{localStorage.setItem(k,JSON.stringify(v));}catch(e){} push(); }
 const CLOUD_KEY = "state";
-function snapshotState(){ return {cash,cashV:3,billV:2,logs,vatInst,tasksD,doneP,cardFix,cardBill,redraw,subs,subsV:3,csV:2,INCOME,csBal,_at:Date.now()}; }
+function snapshotState(){ return {cash,cashV:4,billV:3,logs,vatInst,tasksD,doneP,doneV:2,cardFix,cardBill,redraw,subs,subsV:3,csV:3,INCOME,csBal,_at:Date.now()}; }
 function push(){
   if(!uid || pulling) return;
   clearTimeout(pushT);
@@ -491,18 +491,18 @@ function push(){
 function applyCloud(d){
   if(!d) return;
   pulling = true;
-  if(typeof d.cash==="number" && d.cashV===3){ cash=d.cash; save("v10.cash3",cash); }
+  if(typeof d.cash==="number" && d.cashV===4){ cash=d.cash; save("v10.cash3",cash); }
   if(Array.isArray(d.logs)){ logs=d.logs; save("v10.logs",logs); }
   if(typeof d.vatInst==="boolean"){ vatInst=d.vatInst; save("v10.vat",vatInst); }
   if(d.tasksD){ tasksD=d.tasksD; save("v10.tasks",tasksD); }
-  if(d.doneP){ doneP=d.doneP; save("v10.donepay",doneP); }
+  if(d.doneP && d.doneV===2){ doneP=d.doneP; save("v10.donepay",doneP); }
   if(d.cardFix){ cardFix=d.cardFix; save("v10.cardfix",cardFix); }
-  if(d.cardBill && d.billV===2){ cardBill=d.cardBill; save("v10.cardbill2",cardBill); }
+  if(d.cardBill && d.billV===3){ cardBill=d.cardBill; save("v10.cardbill3",cardBill); }
   if(d.redraw){ redraw=d.redraw; save("v10.redraw",redraw); }
   // subsV<3 은 구독료 이중 차감이 남아있던 옛 값이라 무시하고 새 기본값을 쓴다
   if(typeof d.subs==="number" && d.subsV===3){ subs=d.subs; save("v10.subs3",subs); }
   if(d.INCOME && typeof d.INCOME.salary==="number"){ INCOME=d.INCOME; save("v10.income",INCOME); }
-  if(typeof d.csBal==="number" && d.csV===2){ csBal=d.csBal; save("v10.csbal2",csBal); }
+  if(typeof d.csBal==="number" && d.csV===3){ csBal=d.csBal; save("v10.csbal3",csBal); }
   pulling = false;
   const vs=document.getElementById("vatSw"); if(vs) vs.checked=vatInst;
   const ci=document.getElementById("cashInput"); if(ci) ci.value=cash;
@@ -559,6 +559,7 @@ const CS_PRINCIPAL = {shinhan:3100000, hana:1500000, hyundai:1520000};
 /* 신한 재인출 — 기본은 결제 당일(15일) 310만. 달라지는 달만 여기에 */
 const SHINHAN_DRAW = {
   "2026-10": {day:23, a:2900000},   // 10/15엔 안 뽑음. 10/23 월세 직전에 필요한 만큼만 (310만 중 290만)
+  "2026-12": {day:15, a:2500000},   // 310만 중 250만만 — 60만 덜 뽑은 만큼 빚이 줄어요
 };
 const ONETIME_SHARE = {shinhan:1.00, hana:0.00, hyundai:0.00};  // 10월부터 생활비는 신한카드로만
 const REDRAW_CAP = [
@@ -571,6 +572,8 @@ const REDRAW_CAP = [
 const TASKS = [
   {id:"t1",  date:"2026-10-15", t:"신한 완납 → 하나 결제 → 하나 재인출", d:"정산금으로 신한 362만을 완납하고 하나 190만을 낸 뒤, 다음날 하나 150만을 다시 뽑는 순서예요."},
   {id:"t12", date:"2026-10-25", t:"현대카드 317만 결제 → 160만 재인출", d:"목돈이 없으면 부분결제와 재인출을 번갈아 하면 돼요. 현대는 즉시결제 직후 바로 한도가 살아나요."},
+  {id:"t17", date:"2027-01-13", t:"하나카드 마지막 150만 — 하나 졸업", d:"이것만 내면 하나 현금서비스가 0이 돼요. 한도도 0원이라 다시 못 뽑아요."},
+  {id:"t18", date:"2027-01-25", t:"부가세 확정신고 87만 — 현대카드 6개월 할부로", d:"하나는 부가세 할부 13.1만이 걸려 있고, 현대는 할부가 5만뿐이라 자리가 비어요."},
   {id:"t15", date:"2026-11-30", t:"종소세 73만 원 — 현대카드 6개월 할부로", d:"하나는 12월부터 부가세 할부 13.1만이 걸려 있고, 현대는 12월에 할부 24만이 끝나 자리가 비어요."},
   {id:"t16", date:"2026-11-26", t:"하나·현대 현금서비스 한도를 0으로 낮추기", d:"햇살론으로 갚은 뒤 전화 두 통. 안 하면 한도 302만이 살아나 다시 쓰게 되고, 500만이 그냥 추가 빚이 돼요. 이번 대출의 성패가 여기 달려 있어요."},
   {id:"t10", date:"2026-11-14", t:"카드론 첫 상환 141,510원", d:"신한 결제일과 같은 날이라 카드값에 합산될 수 있어요. 첫 청구서에서 확인하세요."},
@@ -587,7 +590,7 @@ function fmtWhen(t){ if(!t.date) return "수시";
   const [,m,d] = t.date.split("-"); return `${+m}/${+d}`; }
 
 const DEBTS = [
-  {n:"현금서비스 3사", r:"19.3~19.9%", b:9120000, cs:true, m:"10월에 신한 310만 상환 — 처음으로 줄었어요"},
+  {n:"현금서비스 3사", r:"19.3~19.9%", b:9200000, cs:true, m:"신한 620 + 하나 300 + 현대 0 · 12/14·12/15을 지나면 710만"},
   {n:"표준사잇돌대출2", r:"13.67%", b:2575203, m:"월 273,310원 · 2027년 6월 완제"},
   {n:"카카오뱅크 마이너스통장", r:"12.76%", b:2947951, m:"이자 월 31,368원 · 기한연장 때 인상됨"},
   {n:"광주은행 햇살론 특례보증", r:"12.40%", b:5000000, m:"월 112,230원 · 2031년 11월 완제 · 중도상환 무료"},
@@ -598,9 +601,9 @@ const DEBTS = [
   {n:"교보 CI보험 약관대출", r:"3.57%", b:1940000, m:"이자 월 5,772원 · 원금 상환 자유"},
 ];
 const CARD_STATE = [
-  {n:"신한카드", cap:3100000, used:3100000, day:"매월 14일", note:"10월은 15일에 완납하세요. 월급만으로는 14일에 17만 원이 모자라요."},
-  {n:"하나카드", cap:1500000, used:3000000, day:"매월 13일", note:"13일에 내지 말고 15일 정산금으로. 다음날 150만이 돌아와요."},
-  {n:"현대카드", cap:1600000, used:3120000, day:"매월 25일", note:"즉시결제 직후 바로 복원돼요. 나눠서 돌리면 목돈 없이 처리돼요."},
+  {n:"신한카드", cap:3100000, used:6200000, day:"매월 14일", note:"15일에 정산금으로 완납하세요. 14일엔 돈이 모자라요. 완납 후 250만만 다시 뽑기."},
+  {n:"하나카드", cap:0, used:3000000, day:"매월 13일", note:"한도를 0원으로 낮췄어요. 12/14에 150만, 1/13에 150만 내면 졸업이에요."},
+  {n:"현대카드", cap:100000, used:0, day:"매월 25일", note:"12/10에 160만 상환 완료. 한도도 10만 원으로 낮췄어요."},
 ];
 const INSTALLMENTS = [
   {n:"무신사 · 네이버파이낸셜 (신한)", a:343300, e:"10월 끝"},
@@ -610,24 +613,24 @@ const INSTALLMENTS = [
   {n:"부가세 7월분 (하나)", a:150084, e:"2027년 1월 끝"},
 ];
 const PAST_LIVING = [
-  {n:"6월", a:2218374}, {n:"7월", a:2166400}, {n:"8월", a:1633825}, {n:"9월", a:1577397},
+  {n:"6월", a:2218374}, {n:"7월", a:2166400}, {n:"8월", a:1633825}, {n:"9월", a:1577397}, {n:"11월", a:2801255},
 ];
 
 /* ============ 상태 ============ */
-let cash   = load("v10.cash3", 0);
+let cash   = load("v10.cash4", 6013400);
 let logs   = load("v10.logs", []);
 let vatInst= load("v10.vat", false);
 let tasksD = load("v10.tasks", {});
-let doneP  = load("v10.donepay", {});   // 처리한 돈 항목 {키: true}
+let doneP  = load("v10.donepay2", {"2026-12-10|월급":true});  // 처리한 돈 항목 — 12/10 월급은 이미 통장 잔액에 포함
 let cardFix= load("v10.cardfix", CARD_FIX_DEFAULT);
-let cardBill=load("v10.cardbill2", {"2026-10":{shinhan:3620000, hana:1900000, hyundai:3170000},"2026-11":{shinhan:3960000}});
+let cardBill=load("v10.cardbill3", {"2026-10":{shinhan:3620000, hana:1900000, hyundai:3170000},"2026-11":{shinhan:3960000},"2026-12":{shinhan:4435816, hana:1866468, hyundai:1747330}});
 let redraw = load("v10.redraw", {});
 // 뱅크샐러드 생활비 10개 카테고리에 안 찍히는 것만 (이중 차감 방지).
 // KT 53,670 + 인터넷 17,600 + 어도비 46,860 + 라이나 치아보험 15,000
 // 더피플·클로드·젠스파크·쿠팡와우·마이박스·챗지피티는 가계부에 찍히므로 생활비로.
 let subs   = load("v10.subs3", 133130);
 let INCOME = load("v10.income", INCOME_DEFAULT);
-let csBal  = load("v10.csbal2", 9120000);   // 현금서비스 3사 잔액
+let csBal  = load("v10.csbal3", 9200000);   // 현금서비스 3사 잔액
 let calCur = new Date(T.getFullYear(), T.getMonth(), 1);
 let pick   = null;
 
@@ -697,13 +700,15 @@ function dayItems(d, bt){
   FIXED.forEach(f=>{ if(dd===Math.min(f.d,lastDay(y,m))) out.push({n:f.n, a:-f.a, kind:"fix"}); });
   // 카드 — 명세서를 넣었으면 그 값, 아니면 고정부 + 현금서비스 원금 + 예산 기준 일시불
   const sh = billFor(key,"shinhan",bt), hn = billFor(key,"hana",bt), hy = billFor(key,"hyundai",bt);
-  if(dd===13) out.push({n:"하나카드 결제", a:-hn, kind:"card"});
-  if(dd===14) out.push({n:"하나 재인출", a:1500000, kind:"card"});
+  // 13일이 주말이면 다음 영업일로 밀려요 (2026년 12월 13일은 일요일)
+  const hanaDay = (new Date(d.getFullYear(), d.getMonth(), 13).getDay()===0) ? 14
+                : (new Date(d.getFullYear(), d.getMonth(), 13).getDay()===6) ? 15 : 13;
+  if(dd===hanaDay) out.push({n:"하나카드 결제", a:-hn, kind:"card"});
   const draw = SHINHAN_DRAW[key] || {day:15, a:3100000};
   if(dd===15) out.push({n:"신한 완납 (14일분, 정산금으로)", a:-sh, kind:"card"});
   if(dd===draw.day && draw.a>0) out.push({n:"신한 재인출", a:draw.a, kind:"card"});
   if(dd===25){
-    out.push({n:"현대 재인출", a:1600000, kind:"card"});
+    // 2026-12-10에 현대 현금서비스를 전액 갚고 한도를 10만 원으로 낮춰 재인출이 없어요
     out.push({n:"현대카드 결제", a:-hy, kind:"card"});
   }
   TAXES.forEach(t=>{ if(t.date===iso) out.push({n:t.n + (t.vat&&vatInst?" (할부 1회차)":""), a:-((t.vat&&vatInst)?Math.round(t.a/6):t.a), kind:"tax"}); });
@@ -892,8 +897,8 @@ function payKey(iso, it){ return iso + "|" + it.n; }
 function togglePay(key, amount){
   if(doneP[key]){ delete doneP[key]; cash -= amount; }   // 되돌리기
   else          { doneP[key] = true; cash += amount; }   // 방금 처리함
-  save("v10.donepay", doneP);
-  save("v10.cash3", cash);
+  save("v10.donepay2", doneP);
+  save("v10.cash4", cash);
   const ci=document.getElementById("cashInput"); if(ci) ci.value=cash;
   renderCal();
 }
@@ -943,7 +948,7 @@ function renderCardFix(){
       nf[k]=+document.getElementById("cf-"+k).value||0;
     });
     cardBill[key]=nb; cardFix[key]=nf;
-    save("v10.cardbill2",cardBill); save("v10.cardfix",cardFix);
+    save("v10.cardbill3",cardBill); save("v10.cardfix",cardFix);
     renderMonth(); renderCal(); renderCardFix(); renderFlow();
   };
 }
@@ -985,7 +990,7 @@ function renderDebt(){
        <div class="foot" style="padding-top:6px;">결제일마다 카드 앱에서 3사 합계를 확인해 고쳐주세요. 이 숫자가 줄어야 빚이 줄어요.</div>`;
   document.getElementById("csSave").onclick=()=>{
     const v=parseInt(document.getElementById("csIn").value,10);
-    if(isNaN(v)||v<0) return; csBal=v; save("v10.csbal2",csBal); renderDebt();
+    if(isNaN(v)||v<0) return; csBal=v; save("v10.csbal3",csBal); renderDebt();
   };
   document.getElementById("debtSep").innerHTML =
     `따로 관리하는 두 건이에요. 버팀목 전세자금 3,200만 원(1.5%)은 만기 때 보증금으로 갚고,
