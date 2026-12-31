@@ -569,9 +569,14 @@ function fixFor(key){ return cardFix[key] || CARD_FIX_DEFAULT[key] || FIX_FALLBA
 function cardFixSum(key){ const c=fixFor(key); return c.shinhan + c.hana + c.hyundai; }
 function cashTaxes(key){ return TAXES.filter(t=>!t.card && t.date.slice(0,7)===key); }
 
+/* 숙박 정산금 — 실제 입금액 > 달별 예상액 > 한 가지 금액 순으로 써요. 금액은 코드에 넣지 않고 계정에만 저장 */
+function settleFor(key){
+  const act = (INCOME.settleAct||{})[key], est = (INCOME.settleEst||{})[key.slice(5)];
+  return act!=null ? {a:act, est:false} : {a: est!=null ? est : INCOME.settle, est:true};
+}
 function budgetFor(key){
   const [y,m] = key.split("-").map(Number);
-  const income = INCOME.salary + INCOME.settle - INCOME.vatReserve;
+  const income = INCOME.salary + settleFor(key).a - INCOME.vatReserve;
   let loans = 0;
   for(let d=1; d<=lastDay(y,m); d++) fixedItems(new Date(y,m-1,d)).forEach(it=> loans += -it.a);
   const cf  = cardFixSum(key);
@@ -599,7 +604,7 @@ function dayItems(d){
   const iso=ISO(d); if(dayCache[iso]) return dayCache[iso];
   const dd=d.getDate(), key=KEY(d), out=[];
   if(dd===10) out.push({n:"월급", a:INCOME.salary, kind:"in"});
-  if(dd===15) out.push({n:"숙박 정산금", a:INCOME.settle, kind:"in", est:true});
+  if(dd===15){ const s=settleFor(key); out.push({n:"숙박 정산금", a:s.a, kind:"in", est:s.est}); }
   out.push(...fixedItems(d));
   if(dd===hanaDay(d)){ const b=billFor(key,"hana"); out.push({n:"하나카드 결제", a:-b.a, kind:"card", card:"hana", conf:b.conf, at:b.at, est:!b.conf}); }
   if(dd===15){ const b=billFor(key,"shinhan"); out.push({n:"신한 완납 (14일분, 정산금으로)", a:-b.a, kind:"card", card:"shinhan", conf:b.conf, at:b.at, est:!b.conf}); }
@@ -829,7 +834,7 @@ function renderSpend(){
   // 예산 내역
   const b = budgetFor(spendMonth);
   h += `<details class="how"><summary>${m}월 예산은 이렇게 나왔어요</summary>
-    ${[["월급 + 숙박 정산금", INCOME.salary+INCOME.settle, "정산금은 290만 기준"],["부가세 적립", -INCOME.vatReserve, "정산금 중 세무서 몫"],
+    ${[["월급 + 숙박 정산금", INCOME.salary+settleFor(spendMonth).a, `정산금 ${MAN(settleFor(spendMonth).a)} ${settleFor(spendMonth).est?"예상":"실제 입금"}`],["부가세 적립", -INCOME.vatReserve, "정산금 중 세무서 몫"],
        ["대출·고정비", -b.loans, "대출 9건, 월세, 보험, 화재공제"],["카드 고정부", -b.cf, "현금서비스 이자 + 할부"],
        ["세금", -b.tax, "현금으로 내는 것만"],["통신·구독", -b.subs, "KT, 인터넷, 어도비, 치아보험"]]
       .map(([k,a,s])=>`<div class="br"><span>${k}<small>${s}</small></span><b class="num">${a>0?"+":""}${N(a)}</b></div>`).join("")}
@@ -973,14 +978,21 @@ $("cashCard").onclick = ()=>{
 };
 $("setBtn").onclick = ()=>{
   openSheet("설정", `<div class="shsec">이번 달 수입</div>
-    <p class="shnote">정산금은 성수기·비성수기에 따라 달라요. 실제로 들어온 금액으로 바꿔주세요.</p>
-    ${[["월급","salary"],["숙박 정산금","settle"],["부가세 적립","vatReserve"]].map(([l,k])=>`<label class="fld"><span>${l}</span><input type="number" inputmode="numeric" data-inc="${k}" value="${INCOME[k]}" /></label>`).join("")}
+    <p class="shnote">정산금은 들어온 달만 실제 금액을 적어요. 비워두면 아래 달별 예상액으로 계산해요.</p>
+    ${[["월급","salary"],["부가세 적립","vatReserve"]].map(([l,k])=>`<label class="fld"><span>${l}</span><input type="number" inputmode="numeric" data-inc="${k}" value="${INCOME[k]}" /></label>`).join("")}
     <label class="fld"><span>통신·구독 합계</span><input type="number" inputmode="numeric" id="subsIn" value="${subs}" /></label>
+    <label class="fld"><span>${T.getMonth()+1}/15 정산금<small>실제 입금액</small></span><input type="number" inputmode="numeric" id="setAct" placeholder="예상 ${N(settleFor(KEY(T)).a)}" value="${(INCOME.settleAct||{})[KEY(T)] ?? ""}" /></label>
+    <details class="how"><summary>달별 예상 정산금</summary><div style="padding:0 14px 14px">
+      ${Array.from({length:12},(_,i)=>P(i+1)).map(m=>`<label class="fld"><span>${+m}/15</span><input type="number" inputmode="numeric" data-est="${m}" aria-label="${+m}월 예상 정산금" value="${(INCOME.settleEst||{})[m] ?? ""}" /></label>`).join("")}</div></details>
     <button class="shbtn" id="incSave">저장</button>
     <div class="shsec">계정</div><p class="shnote" id="acctLine">${acct}</p>
     <button class="shbtn" style="background:var(--card);color:var(--ink);border:1px solid var(--ink)" id="outBtn">로그아웃</button>`, ()=>{
     $("incSave").onclick=()=>{
       document.querySelectorAll("[data-inc]").forEach(el=>{ const v=parseInt(el.value,10); if(!isNaN(v)&&v>=0) INCOME[el.dataset.inc]=v; });
+      const act=Object.assign({}, INCOME.settleAct), av=parseInt($("setAct").value,10);
+      if(isNaN(av)||av<0) delete act[KEY(T)]; else act[KEY(T)]=av;
+      const est={}; document.querySelectorAll("[data-est]").forEach(el=>{ const v=parseInt(el.value,10); if(!isNaN(v)&&v>=0) est[el.dataset.est]=v; });
+      INCOME.settleAct=act; INCOME.settleEst=est;
       const sv=parseInt($("subsIn").value,10); if(!isNaN(sv)&&sv>=0) subs=sv;
       save("v10.income",INCOME); save("v10.subs3",subs); closeSheet(); renderAll();
     };
