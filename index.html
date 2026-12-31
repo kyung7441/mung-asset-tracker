@@ -223,10 +223,13 @@ details.how[open] summary::after{content:"−"}
 .gate button{width:100%;padding:13px;background:var(--ink);color:#fff;font-size:15px;font-weight:800;margin-top:4px}
 .gate button:disabled{opacity:.45}
 .syncdot{display:inline-block;width:7px;height:7px;background:var(--green);margin-right:6px;vertical-align:1px}
+.syncbar{position:fixed;left:0;right:0;bottom:calc(var(--tab) + env(safe-area-inset-bottom));z-index:40;display:none;width:100%;padding:11px 16px;background:var(--red);color:#fff;font-size:13px;font-weight:700;text-align:center}
+.syncbar.on{display:block}
 .syncdot.off{background:var(--ink3)}.syncdot.bad{background:var(--red)}
 </style>
 </head>
 <body>
+<button class="syncbar" id="syncBar"></button>
 <div class="gate" id="gate"><div class="bx">
   <h1>현금흐름</h1>
   <p>기록이 모든 기기에서 같이 보이도록 로그인해요. 이 계정만 열람할 수 있어요.</p>
@@ -327,11 +330,19 @@ const addDays = (d,n) => { const x=new Date(d); x.setDate(x.getDate()+n); return
 /* ============ 저장 · 동기화 ============ */
 const mem={};
 function load(k,fb){ try{const v=localStorage.getItem(k); return v!==null?JSON.parse(v):(k in mem?mem[k]:fb);}catch(e){return (k in mem)?mem[k]:fb;} }
-function save(k,v){ mem[k]=v; try{localStorage.setItem(k,JSON.stringify(v));}catch(e){} push(); }
+function save(k,v){ put(k,v); if(pulling) return; setSync({dirty:true, editAt:Date.now()}); push(); }
+function put(k,v){ mem[k]=v; try{localStorage.setItem(k,JSON.stringify(v));}catch(e){} }
+/* sync: 이 기기에 아직 서버로 못 보낸 기록이 있는지. null = 이 표시가 없던 옛 버전에서 막 넘어온 기기 */
+let sync = load("v11.sync", null), pushErr = false;
+function setSync(v){ sync=v; put("v11.sync", v); }
+/* 서버(Firestore)는 '목록 속 목록'을 못 받아서, 가게별 합계는 {n,a,c} 모양으로 바꿔 보내고 받을 때 되돌려요 */
+const eachMonth = (sp,fn) => Object.fromEntries(Object.entries(sp||{}).map(([k,m])=>[k, Object.assign({}, m, {top:(m.top||[]).map(fn)})]));
+const packSpend   = sp => eachMonth(sp, x=>Array.isArray(x) ? {n:x[0],a:x[1],c:x[2]} : x);
+const unpackSpend = sp => eachMonth(sp, x=>Array.isArray(x) ? x : [x.n,x.a,x.c]);
 const CLOUD_KEY = "state";
 function snapshotState(){
   return {cash,cashV:4,cardBill,billV:3,billFix:1,billAt,doneP,doneV:2,tasksD,cardFix,fixV:2,
-          csCard,csV:4,csAt,cashAt,cashChk,spend,spendV:1,INCOME,subs,subsV:3,
+          csCard,csV:4,csAt,cashAt,cashChk,spend:packSpend(spend),spendV:1,INCOME,subs,subsV:3,
           logs,vatInst,redraw,                       // 예전 화면에서 쓰던 값 — 지우지 않고 그대로 보관
           csBal:sumCS(),_at:Date.now()};
 }
@@ -339,9 +350,31 @@ function push(){
   if(!uid || pulling) return;
   clearTimeout(pushT);
   pushT = setTimeout(()=>{
-    setDoc(doc(db,"users",uid,"app",CLOUD_KEY), snapshotState())
-      .then(()=>mark("saved")).catch(e=>mark("err", e.message));
+    const at = sync ? sync.editAt : 0;
+    const slow = setTimeout(()=>mark("slow"), 10000);
+    // setDoc은 형식이 틀리면 그 자리에서 오류를 던져서, then 안에서 불러야 아래 catch가 잡아요
+    Promise.resolve().then(()=>setDoc(doc(db,"users",uid,"app",CLOUD_KEY), snapshotState()))
+      .then(()=>{ pushErr=false; if(!sync || sync.editAt===at) setSync({dirty:false, editAt:at}); mark("saved"); })
+      .catch(e=>{ pushErr=true; mark("err", e.code||e.message); })
+      .finally(()=>clearTimeout(slow));
   }, 500);
+}
+function onCloud(snap){
+  if(!snap.exists()){ if(!snap.metadata.fromCache) push(); return; }
+  if(snap.metadata.hasPendingWrites) return;          // 방금 이 기기에서 보낸 것
+  const d = snap.data(), theirs = unpackSpend(d.spend);
+  const extra = Object.keys(spend).some(k=>!theirs[k]);   // 서버에 없는 달이 이 기기에 있음
+  const mine = sync ? (sync.dirty && sync.editAt > (d._at||0)) : extra;
+  if(mine){                                            // 이 기기 기록이 더 새것 → 덮지 않고 서버로 올리기
+    spend = Object.assign({}, theirs, spend); put("v11.spend", spend);
+    if(!sync) setSync({dirty:true, editAt:Date.now()});
+    renderAll(); if(!pushErr) push();
+    return;
+  }
+  setSync({dirty:false, editAt:d._at||0});
+  applyCloud(d);
+  if(extra) push();
+  if(!pushErr) mark("saved");
 }
 function applyCloud(d){
   if(!d) return;
@@ -358,7 +391,7 @@ function applyCloud(d){
   }
   if(d.cardFix){ cardFix = d.fixV===2 ? d.cardFix : migrateFix(d.cardFix); if(d.fixV!==2) patched=true; save("v11.cardfix",cardFix); }
   if(d.csCard && d.csV===4){ csCard=d.csCard; csAt=d.csAt||""; save("v11.cs",{csCard,csAt}); }
-  if(d.spend && d.spendV===1){ spend=Object.assign({}, SPEND_SEED, d.spend); save("v11.spend",spend); }
+  if(d.spend && d.spendV===1){ spend=Object.assign({}, SPEND_SEED, spend, unpackSpend(d.spend)); save("v11.spend",spend); }
   if(typeof d.subs==="number" && d.subsV===3){ subs=d.subs; save("v10.subs3",subs); }
   if(d.INCOME && typeof d.INCOME.salary==="number"){ INCOME=d.INCOME; save("v10.income",INCOME); }
   if(Array.isArray(d.logs)) logs=d.logs;
@@ -374,7 +407,11 @@ function mark(kind, msg){
        : kind==="err"   ? `<span class="syncdot bad"></span>${esc(mail)} · 저장 실패 (${esc(msg||"")})`
        : `<span class="syncdot off"></span>${esc(mail)} · 연결 중`;
   const el=$("acctLine"); if(el) el.innerHTML=acct;
+  const bar=$("syncBar");
+  bar.classList.toggle("on", kind==="err" || kind==="slow");
+  bar.textContent = kind==="slow" ? "아직 서버에 저장 안 됨 · 인터넷 확인 후 눌러서 다시 시도" : "서버에 저장 안 됨 · 눌러서 다시 시도";
 }
+$("syncBar").onclick = ()=>{ pushErr=false; push(); };
 let acct = "";
 
 /* ============ 설정값 ============ */
@@ -988,7 +1025,7 @@ onAuthStateChanged(auth, (user)=>{
   uid=user.uid; $("gate").classList.add("hide"); mark("");
   if(!booted){ booted=true; renderAll(); }
   onSnapshot(doc(db,"users",uid,"app",CLOUD_KEY),
-    (snap)=>{ if(snap.exists()) applyCloud(snap.data()); else { push(); mark("saved"); } },
+    onCloud,
     (e)=>mark("err", e.code));
 });
 renderAll();
